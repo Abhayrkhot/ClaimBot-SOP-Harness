@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ class LLMRequest:
     schema_name: str = "Output"
     max_tokens: int = 1024
     temperature: float = 0.0
+    prompt_version: str = ""
+    """Hash of the prompt and schema template that built this request; recorded with each call."""
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,11 @@ def parse_json(text: str) -> dict[str, Any]:
             return value
         start = cleaned.find("{", start + 1)
     raise LLMOutputError("response is not a JSON object")
+
+
+def prompt_version(*parts: str) -> str:
+    """Short stable hash of a prompt template and schema, so a recorded call names what produced it."""
+    return hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:12]
 
 
 def portable_schema(schema: dict[str, Any]) -> dict[str, Any]:

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..llm.base import LLMRequest, LLMUnavailable
+from ..llm.base import LLMRequest, LLMUnavailable, prompt_version
 from ..llm.client import LLMClient
 from ..obs import metrics
 from ..sop.engine import Rendered
@@ -34,6 +34,7 @@ reference_reply. Never say a claim will be approved, paid or reconsidered.
 - Reply with the message text only."""
 
 SKIP_LLM = {"terminal", "recovery", "identity_locked"}
+PROMPT_VERSION = prompt_version(PHRASING_PROMPT)
 
 
 class LLMRenderer:
@@ -67,6 +68,7 @@ class LLMRenderer:
             system=PHRASING_PROMPT,
             user=json.dumps(payload, ensure_ascii=False),
             max_tokens=self.max_tokens,
+            prompt_version=PROMPT_VERSION,
         )
         try:
             response = await self.client.complete(request, ctx.deadline, ctx.usage)

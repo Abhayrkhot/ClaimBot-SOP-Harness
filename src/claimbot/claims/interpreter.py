@@ -20,7 +20,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..llm.base import LLMOutputError, LLMRequest, LLMUnavailable, portable_schema
+from ..llm.base import LLMOutputError, LLMRequest, LLMUnavailable, portable_schema, prompt_version
 from ..llm.client import LLMClient
 from ..obs import metrics
 from ..sop.engine import InterpretationError
@@ -70,6 +70,32 @@ FEEDBACK = (
     "Your previous output failed validation: {error}. Return JSON that matches the schema exactly. For identity "
     "fields copy only allowed values or use null."
 )
+PROMPT_VERSION = prompt_version(
+    SYSTEM_PROMPT, FEEDBACK, json.dumps(portable_schema(Interpretation.model_json_schema()), sort_keys=True)
+)
+IDENTITY_VALUES = ("name", "birth_date_quote", "phone", "email", "id_last4", "policy_number")
+
+
+def redacted_reading(reading: Interpretation) -> dict[str, Any]:
+    """The reading for the audit log: identity values are replaced by the names of the fields cited."""
+    data = reading.model_dump(mode="json", exclude={"identity"})
+    if reading.identity is not None:
+        data["identity"] = {
+            "subject": reading.identity.subject,
+            "birth_date_is_callers": reading.identity.birth_date_is_callers,
+            "fields": [f for f in IDENTITY_VALUES if getattr(reading.identity, f)],
+        }
+    return data
+
+
+def record_reading(ctx: TurnContext, reading: Interpretation, source: str, model: str | None = None) -> None:
+    ctx.emit(
+        "interpretation",
+        source=source,
+        model=model,
+        prompt_version=PROMPT_VERSION if source == "model" else None,
+        reading=redacted_reading(reading),
+    )
 
 
 YES_NO_REPLY = re.compile(
@@ -170,6 +196,7 @@ class LLMInterpreter:
                 schema=schema,
                 schema_name="Interpretation",
                 max_tokens=700,
+                prompt_version=PROMPT_VERSION,
             )
             try:
                 raw = await self.client.complete_json(request, deadline, ctx.usage)
@@ -183,6 +210,8 @@ class LLMInterpreter:
                 ctx.emit("model_unavailable", stage="interpret")
                 return self._read_by_rules(session, text, ctx, "rules_fallback")
             metrics.INTERPRETATIONS.labels(source="model").inc()
+            model = next((u.model for u in reversed(ctx.usage) if u.outcome == "ok"), None)
+            record_reading(ctx, reading, "model", model)
             return reading
         raise InterpretationError("validate", ValueError(error))
 
@@ -191,7 +220,9 @@ class LLMInterpreter:
     ) -> Interpretation:
         ctx.notes["interpreter_mode"] = source
         metrics.INTERPRETATIONS.labels(source=source).inc()
-        return self.rules.read(session, text)
+        reading = self.rules.read(session, text)
+        record_reading(ctx, reading, source)
+        return reading
 
 
 # -- rules mode -----------------------------------------------------------------------------
@@ -238,7 +269,9 @@ class RuleInterpreter:
         self.repo = repo
 
     async def interpret(self, session: ClaimsSession, text: str, ctx: TurnContext) -> Interpretation:
-        return self.read(session, text)
+        reading = self.read(session, text)
+        record_reading(ctx, reading, "rules")
+        return reading
 
     def read(self, session: ClaimsSession, text: str) -> Interpretation:
         low = text.casefold()

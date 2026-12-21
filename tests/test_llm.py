@@ -193,7 +193,8 @@ async def test_interpreter_reads_by_rules_when_provider_down(repo) -> None:  # t
     result = await interp.interpret(session, "What is the status?", ctx)
     assert result.topics == ["status"]
     assert ctx.notes["interpreter_mode"] == "rules_fallback"
-    assert [e.kind for e in ctx.events] == ["model_unavailable"]
+    assert [e.kind for e in ctx.events] == ["model_unavailable", "interpretation"]
+    assert ctx.events[1].data["source"] == "rules_fallback"
     assert len(provider.requests) == 2  # the model was tried first
 
 
