@@ -106,3 +106,27 @@ pull (`scripts/finalize_results.sh`). 16 configurations x 400 scenarios, plus tw
 v1 comparison (120 fixture-world scenarios x 2 systems each); 5 of the 6,400 main conversations never
 started because the simulator returned an empty opening message. The README tables, the figure and
 the headline are generated from these files.
+
+## 2026-12-21: failure review and changes after the reported runs (not yet re-measured)
+
+The four template-reply harness runs have 68 failed honest-caller conversations out of about 1,110.
+The largest group is not questions the record cannot answer but the summary email: in 37, the caller
+wanted the summary and never got it. 26 of those callers were verified, and 23 of the 26 asked for a
+human after discussing their claim. The handoff ended the chat before the summary was offered. 7 of
+the 26 also contain a recovery reply, in one case to a bare "send" answering the summary offer. The
+other failures: 16 callers were never verified and 15 missed the
+decision-date goal. Separately, the hosted demo answered every turn with the recovery reply after
+45 s (`/readyz`: `last_error: "timeout"`).
+
+| Change | Why |
+|---|---|
+| A handoff confirmed after a claim was discussed offers the summary first. The handoff is recorded when the caller confirms (audit event, `handoff: requested`); the session moves to HANDOFF once they answer, and any reply other than send or skip completes it with no email | the 23 handoffs above |
+| Whole-message answers to a pending question (send or skip, yes or no, a bare claim number) are read by the rules, with no model call | the decision is already made by the domain's own patterns; the model call only added latency and a chance to misread "send" |
+| When no provider answers within the turn budget, the rules interpreter reads the message instead of the turn ending in recovery | a down or slow provider made the hosted demo unusable |
+| Each model call is capped at `LLM_ATTEMPT_TIMEOUT_SECONDS` (default 15) | one hung call could use the whole 45 s budget and leave no time to retry or fail over |
+
+The in-process eval adapter now reports a handoff when it is recorded rather than when the phase
+becomes HANDOFF. For the reported code the two are the same, because a recorded handoff moved to
+HANDOFF in the same turn. Checked with the unit and flow tests and a 10,000-conversation fuzz run
+(seed 2026, 0 invariant violations). The README's end-to-end numbers still come from the reported
+runs above and have not been re-measured on this code.

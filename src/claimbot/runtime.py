@@ -55,7 +55,13 @@ def build_llm(settings: Settings) -> LLMClient | None:
                 "fallback",
             )
         )
-    return LLMClient(providers, max_retries=settings.llm_max_retries) if providers else None
+    if not providers:
+        return None
+    return LLMClient(
+        providers,
+        max_retries=settings.llm_max_retries,
+        attempt_timeout=settings.llm_attempt_timeout_seconds,
+    )
 
 
 async def open_store(settings: Settings) -> Any:

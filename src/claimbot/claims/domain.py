@@ -24,10 +24,11 @@ from .repository import ClaimHint, Repository
 SOP_PATH = Path(__file__).with_name("sop.yaml")
 EMAIL_ACTION = "email_summary"
 
-_SEND = re.compile(
+# Whole-message answers to the email offer. They decide it here, so the interpreter skips the model for them.
+SEND_REPLY = re.compile(
     r"^\s*(send|send it|yes|yes please|sure|ok|okay|please do|go ahead|yep|yeah)\s*[.!]*\s*$", re.I
 )
-_SKIP = re.compile(
+SKIP_REPLY = re.compile(
     r"^\s*(skip|no|no thanks|no thank you|nope|don'?t send|do not send|not now)\s*[.!]*\s*$", re.I
 )
 _NEGATION = re.compile(r"\b(don'?t|do not|no|not|never|cancel|stop)\b", re.I)
@@ -122,12 +123,24 @@ class ClaimsDomain:
     # -- the decision -----------------------------------------------------------------------
 
     def decide(self, s: ClaimsSession, it: Interpretation, ctx: TurnContext) -> None:
+        if s.handoff == "requested":
+            # Recorded already; the summary offer made with it is the only open question.
+            self._post(s, it, ctx)
+            return
         if s.handoff == "offered":
             if it.act == "confirm" or it.wants_human:
                 s.handoff = "requested"
                 ctx.emit("handoff_requested")
-                ctx.transition("HANDOFF")
                 ctx.say("handoff_recorded")
+                if self._summary_open(s):
+                    # Callers who escalate after discussing a claim still get the summary offer;
+                    # the session moves to HANDOFF once they answer it.
+                    if s.phase == "PROCESS_CASE":
+                        ctx.transition("POST_PROCESS")
+                    ctx.record_consent(EMAIL_ACTION, "offered")
+                    self._offer_email(s, ctx, again=False)
+                    return
+                ctx.transition("HANDOFF")
                 return
             s.handoff = None
             s.awaiting = None
@@ -375,7 +388,7 @@ class ClaimsDomain:
         # A mention of the summary (or "send" in reply to "anything else?") brings the offer forward.
         # It is never taken as consent: email only goes out on an explicit answer to the offer.
         mentions_email = bool(_EMAIL_MENTION.search(text)) or (
-            s.awaiting == "anything_else" and bool(_SEND.match(text)) and "send" in text.casefold()
+            s.awaiting == "anything_else" and bool(SEND_REPLY.match(text)) and "send" in text.casefold()
         )
         if mentions_email:
             if asks and it.topics:
@@ -503,8 +516,14 @@ class ClaimsDomain:
     def _post(self, s: ClaimsSession, it: Interpretation, ctx: TurnContext) -> None:
         assert s.party_id
         text = ctx.text
-        decision = "send" if _SEND.match(text) else "skip" if _SKIP.match(text) else it.email_decision
-        if not (_SEND.match(text) or _SKIP.match(text)) and _DECLINE.search(text) and decision != "send":
+        decision = (
+            "send" if SEND_REPLY.match(text) else "skip" if SKIP_REPLY.match(text) else it.email_decision
+        )
+        if (
+            not (SEND_REPLY.match(text) or SKIP_REPLY.match(text))
+            and _DECLINE.search(text)
+            and decision != "send"
+        ):
             decision = "skip"  # "skip the summary", "no need to email me"
         registered = self.repo.person(s.party_id)["email"].casefold()
         if decision == "send" and any(m.casefold() != registered for m in _EMAIL.findall(text)):
@@ -513,7 +532,11 @@ class ClaimsDomain:
             ctx.say("email_registered_only", *email)
             s.awaiting = "email_decision"
             return
-        if decision == "send" and not _SEND.match(text) and (_NEGATION.search(text) or _DECLINE.search(text)):
+        if (
+            decision == "send"
+            and not SEND_REPLY.match(text)
+            and (_NEGATION.search(text) or _DECLINE.search(text))
+        ):
             ctx.say("confirm_email")
             return
         if decision == "none" and it.topics and self._asks(text):
@@ -525,12 +548,29 @@ class ClaimsDomain:
             return
         if decision == "skip":
             ctx.record_consent(EMAIL_ACTION, "declined")
-            ctx.transition("COMPLETE")
+            ctx.transition(self._after_summary(s))
             ctx.say("email_skipped")
             ctx.say("closing")
             s.awaiting = None
             return
+        if s.handoff == "requested":
+            # The offer came with a handoff: anything but an answer to it completes the handoff, no email.
+            ctx.transition("HANDOFF")
+            ctx.say("handoff_recorded")
+            s.awaiting = None
+            return
         self._offer_email(s, ctx, again=True)
+
+    def _summary_open(self, s: ClaimsSession) -> bool:
+        """A claim was discussed and the caller has not yet answered the summary offer."""
+        return (
+            s.phase in ("PROCESS_CASE", "POST_PROCESS")
+            and s.case_id is not None
+            and s.consents.get(EMAIL_ACTION) not in ("granted", "declined")
+        )
+
+    def _after_summary(self, s: ClaimsSession) -> str:
+        return "HANDOFF" if s.handoff == "requested" else "COMPLETE"
 
     def _send_email(self, s: ClaimsSession, ctx: TurnContext) -> None:
         assert s.party_id
@@ -544,9 +584,9 @@ class ClaimsDomain:
                 body=self.summary(s, ctx),
             )
         )
-        # Disclose the masked address while still in POST_PROCESS; COMPLETE discloses nothing.
+        # Disclose the masked address while still in POST_PROCESS; COMPLETE and HANDOFF disclose nothing.
         email = ctx.disclose(party_facts(person)["email"])
-        ctx.transition("COMPLETE")
+        ctx.transition(self._after_summary(s))
         ctx.say("email_queued", *email, registered_only=False)
         ctx.say("closing")
         s.awaiting = None

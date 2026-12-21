@@ -90,7 +90,8 @@ class HarnessAgent:
             output_tokens=sum(u.output_tokens for u in r.usage),
             verified_party=s.party_id if s.verified else None,
             emails=[{"to": a.recipient, "body": a.body} for a in r.actions],
-            handoff=s.phase == "HANDOFF",
+            # Recorded when the caller confirms, even if the summary offer keeps the chat open a turn.
+            handoff=s.handoff == "requested",
             ended=s.phase in ("COMPLETE", "HANDOFF", "LOCKED", "CLOSED"),
             phase=s.phase,
             render_mode=r.render_mode,

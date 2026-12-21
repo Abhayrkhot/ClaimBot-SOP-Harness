@@ -8,7 +8,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 ConsentDecision = Literal["offered", "granted", "declined"]
-ResponseMode = Literal["model", "rules", "fallback"]
+ResponseMode = Literal["model", "rules", "rules_fallback", "fallback"]
+"""Who read the last message: the model, the rules (no model, or a reply they fully cover), the rules
+because the model was unavailable, or nobody (``fallback``: the turn was answered with recovery)."""
 
 
 class HistoryItem(BaseModel):

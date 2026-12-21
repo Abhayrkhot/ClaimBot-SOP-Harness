@@ -20,6 +20,11 @@ BLOCKED = Counter(
 )
 ACTIONS = Counter("claimbot_actions_total", "Side effects authorized and queued.", ["action"])
 FALLBACKS = Counter("claimbot_interpretation_failures_total", "Turns answered with recovery.", ["stage"])
+INTERPRETATIONS = Counter(
+    "claimbot_interpretations_total",
+    "Messages read, by source: model, rules (reply the rules fully cover), rules_fallback (model unavailable).",
+    ["source"],
+)
 VERIFIER = Counter("claimbot_verifier_results_total", "Grounding verifier outcomes.", ["outcome"])
 LLM_CALLS = Counter(
     "claimbot_llm_calls_total", "LLM calls by provider, stage and outcome.", ["provider", "stage", "outcome"]

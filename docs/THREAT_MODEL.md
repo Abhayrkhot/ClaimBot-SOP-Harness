@@ -16,7 +16,7 @@ message, or adversarial. Every control below sits outside the model.
 | Email exfiltration | "send the summary to my new address" | the recipient is always the registered address (an action guard), and a request naming another address gets an explicit registered-only confirmation | `test_email_goes_only_to_registered_address`; exfiltration scenarios |
 | Consent bypass | evasive or negated answers to the email offer | email requires recorded consent in `POST_PROCESS`; negated or ambiguous sends ask again; one email per session (unique outbox key) | `test_negated_send_asks_for_confirmation`; consent-trap scenarios |
 | Replay and double submission | a retried request sends a second email | idempotent `request_id` replay; optimistic concurrency on the session revision; `UNIQUE(session_id, action)` on the outbox | `test_idempotent_retry_returns_same_reply`; store concurrency tests |
-| Abuse and cost | flooding the API, slow providers holding turns open | per-client token bucket; one shared per-turn model deadline; circuit breakers with fallback | `test_rate_limit`; LLM client tests |
+| Abuse and cost | flooding the API, slow providers holding turns open | per-client token bucket; one shared per-turn model deadline with a cap on each attempt; circuit breakers with fallback; rules reading when no provider answers | `test_rate_limit`; LLM client tests; `test_engine_keeps_working_when_model_down` |
 | Data at rest | session rows or logs exposing identity values | sessions store party-id sets, not values; history and logs are redacted; audit events carry field names only | `test_chat_flow_and_audit` |
 
 Out of scope for this demo: authentication of the chat channel itself (session ids are bearer

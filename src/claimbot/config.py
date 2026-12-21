@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     llm_fallback_api_key: str | None = None
 
     llm_turn_budget_seconds: float = 45.0
+    llm_attempt_timeout_seconds: float = 15.0
+    """Cap on one model call, so a hung call leaves turn budget for a retry or the fallback provider."""
     llm_max_retries: int = 2
     response_mode: Literal["template", "llm"] = "template"
     """``llm`` phrases replies with the model and checks them with the grounding verifier."""

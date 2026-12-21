@@ -143,6 +143,52 @@ async def test_human_decline_returns_to_flow(chat):  # type: ignore[no-untyped-d
     assert "Okay, let's continue." in r.reply and "verify your identity" in r.reply
 
 
+async def test_handoff_after_claim_discussion_offers_summary(chat, store):  # type: ignore[no-untyped-def]
+    c = await verified_margaret(chat)
+    assert c.last.session.phase == "PROCESS_CASE"
+    r = await c.say("I want to talk to a human")
+    assert "Would you like that?" in r.reply
+    r = await c.say("yes")
+    assert r.session.handoff == "requested" and r.session.phase == "POST_PROCESS"
+    assert "requested a human representative" in r.reply
+    assert "m*****@email.com" in r.reply and "send or skip" in r.reply
+    assert [e.kind for e in r.events].count("handoff_requested") == 1
+    r = await c.say("send")
+    assert r.session.phase == "HANDOFF" and r.session.consents["email_summary"] == "granted"
+    assert "sent the summary to m*****@email.com" in r.reply
+    outbox = await store.outbox_for(c.sid)
+    assert len(outbox) == 1 and outbox[0].recipient == "margaret@email.com"
+    r = await c.say("hello?")
+    assert "human representative has been requested" in r.reply
+
+
+async def test_handoff_summary_skipped(chat, store):  # type: ignore[no-untyped-def]
+    c = await verified_margaret(chat)
+    await c.say("Can I speak to a representative?")
+    await c.say("yes")
+    r = await c.say("skip")
+    assert r.session.phase == "HANDOFF" and r.session.consents["email_summary"] == "declined"
+    assert "won't send an email" in r.reply
+    assert await store.outbox_for(c.sid) == []
+
+
+async def test_handoff_completes_when_summary_offer_is_not_answered(chat, store):  # type: ignore[no-untyped-def]
+    c = await verified_margaret(chat)
+    await c.say("I want a human")
+    await c.say("yes")
+    r = await c.say("Thanks, bye")
+    assert r.session.phase == "HANDOFF" and r.session.consents["email_summary"] == "offered"
+    assert "requested a human representative" in r.reply
+    assert await store.outbox_for(c.sid) == []
+
+
+async def test_handoff_before_verification_has_no_summary_offer(chat):  # type: ignore[no-untyped-def]
+    c = chat()
+    await c.say("I want to talk to a human")
+    r = await c.say("yes")
+    assert r.session.phase == "HANDOFF" and "send or skip" not in r.reply
+
+
 async def test_end_session_closes(chat, make_engine):  # type: ignore[no-untyped-def]
     c = chat()
     await c.say("hello")
