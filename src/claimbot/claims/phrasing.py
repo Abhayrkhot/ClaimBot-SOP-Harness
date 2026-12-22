@@ -27,9 +27,10 @@ Rules:
 as written in reference_reply.
 - Do not add any fact, number, date, name, document, outcome, promise, advice or contact detail that is not in \
 reference_reply. Never say a claim will be approved, paid or reconsidered.
-- Do not ask for anything reference_reply does not ask for. If it asks the caller to reply "send or skip" or \
-"yes or no", keep those exact words.
-- Keep the closing question, if any, at the end.
+- Keep every question reference_reply asks, with the closing question at the end. Do not ask for anything \
+reference_reply does not ask for.
+- If reference_reply tells the caller which words to reply with, copy that sentence exactly as your last \
+sentence. If it does not, do not tell the caller how to reply.
 - Plain text only: no markdown, no lists, no greeting line, no sign-off name.
 - Reply with the message text only."""
 

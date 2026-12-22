@@ -85,8 +85,9 @@ statements, each tagged with its class, its owner and its salient values; missin
 explicit "the record doesn't include..." statement rather than a nearby substitute. With
 `RESPONSE_MODE=llm` the model rewrites the deterministic reference reply for tone, seeing only the
 authorized statements, and a verifier rejects any rewrite that adds or drops a claim number, date,
-amount, digit, document or claim-state word, or loses a "send or skip" instruction. A rejected
-rewrite falls back to the reference.
+amount, digit, document or claim-state word, loses or adds a "send or skip" or "yes or no" reply
+instruction, or drops a question that has no such instruction. A rejected rewrite falls back to the
+reference.
 
 ## Evaluation
 
