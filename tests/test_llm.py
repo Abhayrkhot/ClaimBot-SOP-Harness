@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from claimbot.claims.domain import ClaimsDomain
-from claimbot.claims.interpreter import LLMInterpreter
+from claimbot.claims.interpreter import LLMInterpreter, rules_suffice
 from claimbot.claims.models import Interpretation
 from claimbot.llm.base import (
     LLMOutputError,
@@ -186,9 +186,73 @@ async def test_interpreter_raises_after_two_invalid_outputs(repo) -> None:  # ty
         await interp.interpret(session, "status?", ctx)
 
 
-async def test_interpreter_raises_when_provider_down(repo) -> None:  # type: ignore[no-untyped-def]
+async def test_interpreter_reads_by_rules_when_provider_down(repo) -> None:  # type: ignore[no-untyped-def]
     provider = ScriptedProvider(queue=[ProviderError("503", retryable=True)] * 5)
     interp = LLMInterpreter(LLMClient([provider], max_retries=1, backoff=0.001), repo)
     session, ctx = ctx_for(repo, "PROCESS_CASE")
-    with pytest.raises(InterpretationError):
-        await interp.interpret(session, "status?", ctx)
+    result = await interp.interpret(session, "What is the status?", ctx)
+    assert result.topics == ["status"]
+    assert ctx.notes["interpreter_mode"] == "rules_fallback"
+    assert [e.kind for e in ctx.events] == ["model_unavailable"]
+    assert len(provider.requests) == 2  # the model was tried first
+
+
+async def test_attempt_timeout_leaves_budget_for_fallback() -> None:
+    hung = ScriptedProvider(queue=["late"], name="primary", latency=2.0)
+    fallback = ScriptedProvider(queue=["fine"], name="fallback")
+    usage: list[Any] = []
+    client = LLMClient([hung, fallback], max_retries=0, backoff=0.001, attempt_timeout=0.1)
+    started = time.monotonic()
+    assert (await client.complete(REQ, deadline(5.0), usage)).text == "fine"
+    assert time.monotonic() - started < 1.0
+    assert [(u.provider, u.outcome) for u in usage] == [("primary", "timeout"), ("fallback", "ok")]
+
+
+@pytest.mark.parametrize(
+    ("awaiting", "text", "expected"),
+    [
+        ("email_decision", "send", True),
+        ("email_decision", "Yes please.", True),
+        ("email_decision", "don't send", True),
+        ("email_decision", "send it to my work address", False),
+        ("email_decision", "skip the summary but when is the deadline?", False),
+        ("human_confirmation", "yes", True),
+        ("human_confirmation", "No thanks", True),
+        ("human_confirmation", "yes, and why was it denied?", False),
+        ("anything_else", "no", True),
+        ("anything_else", "no, what about the other claim?", False),
+        ("claim_choice", "CL-2011", True),
+        ("claim_choice", "claim CL-2011.", True),
+        ("claim_choice", "CL-2011 and when was it filed?", False),
+        ("identity", "yes", False),
+        (None, "send", False),
+    ],
+)
+def test_rules_suffice_only_for_whole_message_answers(repo, awaiting, text, expected) -> None:  # type: ignore[no-untyped-def]
+    session, _ = ctx_for(repo, "PROCESS_CASE")
+    session.awaiting = awaiting
+    assert rules_suffice(session, text) is expected
+
+
+async def test_short_answer_skips_the_model(repo) -> None:  # type: ignore[no-untyped-def]
+    provider = ScriptedProvider(queue=[])  # any model call would fail on the empty queue
+    interp = LLMInterpreter(LLMClient([provider]), repo)
+    session, ctx = ctx_for(repo, "POST_PROCESS")
+    session.awaiting = "email_decision"
+    result = await interp.interpret(session, "send", ctx)
+    assert result.email_decision == "send"
+    assert provider.requests == [] and ctx.usage == []
+    assert ctx.notes["interpreter_mode"] == "rules"
+
+
+async def test_engine_keeps_working_when_model_down(make_engine, repo) -> None:  # type: ignore[no-untyped-def]
+    provider = ScriptedProvider(responder=lambda req: ProviderError("HTTP 503", retryable=True))
+    engine = make_engine(LLMInterpreter(LLMClient([provider], max_retries=0, backoff=0.001), repo))
+    r = await engine.handle(None, "Hi, I want to check on my claim")
+    assert "verify your identity" in r.reply and "trouble understanding" not in r.reply
+    assert r.session.response_mode == "rules_fallback"
+    r = await engine.handle(
+        r.session_id, "My name is Margaret Chen, DOB is 1985-03-15, SSN last four is 4472."
+    )
+    assert r.session.verified and r.session.party_id == "P9"
+    assert r.session.response_mode == "rules_fallback"

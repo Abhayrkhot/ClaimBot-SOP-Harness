@@ -150,7 +150,10 @@ class Engine:
                     metrics.FALLBACKS.labels(stage=exc.stage).inc()
                     self.domain.recover(session, ctx)
                 else:
-                    session.response_mode = "model" if self.interpreter.mode == "model" else "rules"
+                    # An interpreter that answered without its model says so in ctx.notes.
+                    session.response_mode = ctx.notes.get("interpreter_mode") or (
+                        "model" if self.interpreter.mode == "model" else "rules"
+                    )
                     with tracer.start_as_current_span("decide"):
                         self.domain.decide(session, interpretation, ctx)
             if session.phase != ctx.phase:

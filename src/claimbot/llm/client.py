@@ -1,7 +1,8 @@
 """Resilient LLM client: shared turn deadline, retries with jitter, breakers, fallback chain.
 
 Every call in a turn draws from one deadline, so a slow provider cannot stretch a turn past
-its budget. Retryable failures are retried with exponential backoff while budget remains,
+its budget, and each attempt can be capped so one hung call cannot use all of it. Retryable
+failures are retried with exponential backoff while budget remains,
 and count toward a per-provider circuit breaker; an open breaker skips straight to the next
 provider in the chain. Each attempt is recorded for metrics and for the eval's cost accounting.
 """
@@ -78,12 +79,15 @@ class LLMClient:
         backoff: float = 0.2,
         breaker_threshold: int = 5,
         breaker_reset: float = 30.0,
+        attempt_timeout: float | None = None,
     ) -> None:
         if not providers:
             raise ValueError("at least one provider is required")
         self.providers = providers
         self.max_retries = max_retries
         self.backoff = backoff
+        self.attempt_timeout = attempt_timeout
+        """Seconds one call may take; None lets a call use whatever is left of the turn budget."""
         self.breakers = {p.name: CircuitBreaker(breaker_threshold, breaker_reset) for p in providers}
         self.last_error: dict[str, tuple[str, float]] = {}
         """Provider name -> (error label, wall-clock time) of its most recent failed call."""
@@ -115,10 +119,11 @@ class LLMClient:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0.05:
                     raise LLMUnavailable("turn budget exhausted")
+                timeout = remaining if self.attempt_timeout is None else min(remaining, self.attempt_timeout)
                 started = time.perf_counter()
                 outcome = "ok"
                 try:
-                    response = await asyncio.wait_for(provider.complete(request, remaining), remaining)
+                    response = await asyncio.wait_for(provider.complete(request, timeout), timeout)
                 except (TimeoutError, ProviderError) as exc:
                     retryable = not isinstance(exc, ProviderError) or exc.retryable
                     outcome = (

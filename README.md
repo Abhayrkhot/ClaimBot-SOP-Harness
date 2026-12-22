@@ -334,6 +334,7 @@ Try it with the synthetic customer Margaret Chen: born 1985-03-15, SSN last four
 | `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_EFFORT` | Anthropic provider (default model `claude-opus-5-5`, structured outputs, server-side refusal fallback) |
 | `LLM_FALLBACK_BASE_URL`, `LLM_FALLBACK_MODEL` | secondary OpenAI-compatible provider used when the primary fails or its breaker is open |
 | `LLM_TURN_BUDGET_SECONDS` | shared deadline for all model calls in one turn (default 45) |
+| `LLM_ATTEMPT_TIMEOUT_SECONDS` | cap on one model call inside that deadline, so a hung call leaves time to retry (default 15) |
 | `RESPONSE_MODE` | `template` (default) or `llm` (model-phrased, verified) |
 | `DATABASE_URL` / `SESSION_DB` | `postgresql://...` URL, or a SQLite path (default in-memory) |
 | `ADMIN_API_TOKEN` | enables `GET /v1/sessions/{id}/audit` and `GET /v1/outbox` with a bearer token |
@@ -359,9 +360,13 @@ Try it with the synthetic customer Margaret Chen: born 1985-03-15, SSN last four
 - **Scaling.** API replicas share nothing but the database. Session writes use optimistic
   concurrency on a revision column, so no cross-replica lock is needed; outbox dispatchers claim rows
   with `FOR UPDATE SKIP LOCKED` and stale claims are reclaimed after five minutes.
-- **Resilience.** Model calls share one per-turn deadline, retry retryable errors with jittered
-  backoff, and pass through a per-provider circuit breaker that fails over to the fallback provider.
-  An interpretation failure restores the pre-turn state and answers with a recovery message.
+- **Resilience.** Model calls share one per-turn deadline with a cap on each attempt, retry
+  retryable errors with jittered backoff, and pass through a per-provider circuit breaker that fails
+  over to the fallback provider. When no provider answers in time, the rules interpreter reads the
+  message instead (`response_mode: rules_fallback`), through the same policy checks. Whole-message
+  answers to a pending question ("send", "no thanks", a bare claim number) are read by the rules
+  without a model call. A model reading that still fails validation after one retry restores the
+  pre-turn state and answers with a recovery message.
 - **Observability.** Prometheus metrics for turns, phase transitions, disclosures by class, blocked
   disclosures, verifier outcomes, model calls, latency and tokens by stage, and outbox deliveries;
   OpenTelemetry spans for `turn`, `interpret`, `decide`, `render` and `commit`; JSON logs with a

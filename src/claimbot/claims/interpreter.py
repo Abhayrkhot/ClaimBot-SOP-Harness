@@ -3,7 +3,13 @@
 The LLM interpreter builds a JSON schema for the current phase and message (claim types,
 statuses and document names from the repository; identity fields restricted to literal spans of
 the message) and asks for a single reading. Output that fails validation is retried once with
-feedback; anything else raises ``InterpretationError`` so the engine answers with recovery.
+feedback; if it still fails, ``InterpretationError`` makes the engine answer with recovery.
+
+Two kinds of turn are read by the rules instead of the model. A whole-message answer to a question
+the agent is waiting on ("send", "no thanks", a bare claim number) is fully decided by the domain's
+own patterns, so a model call would only add latency and a chance to misread it. And when no
+provider can answer within the turn budget, the rules read the message rather than leaving the
+caller with a recovery reply. Both paths go through the same policy checks as a model reading.
 """
 
 from __future__ import annotations
@@ -16,8 +22,10 @@ from pydantic import ValidationError
 
 from ..llm.base import LLMOutputError, LLMRequest, LLMUnavailable, portable_schema
 from ..llm.client import LLMClient
+from ..obs import metrics
 from ..sop.engine import InterpretationError
 from ..sop.policy import TurnContext
+from .domain import SEND_REPLY, SKIP_REPLY
 from .facts import TOPIC_DESCRIPTIONS
 from .identity import IdentityReading, bare_list_identity, candidate_spans, labeled_identity
 from .models import ClaimReference, ClaimsSession, DocumentUpdate, Interpretation
@@ -64,6 +72,26 @@ FEEDBACK = (
 )
 
 
+YES_NO_REPLY = re.compile(
+    r"^\s*(yes|yes please|yeah|yep|sure|ok|okay|please do|go ahead|no|nope|no thanks|no thank you|not now)"
+    r"\s*[.!]*\s*$",
+    re.I,
+)
+CLAIM_NUMBER_REPLY = re.compile(r"^\s*(?:claim\s+)?(?:number\s+)?CL-\d+\s*[.!]*\s*$", re.I)
+
+
+def rules_suffice(session: ClaimsSession, text: str) -> bool:
+    """True when the message is a whole-message answer to what the agent is waiting on."""
+    match session.awaiting:
+        case "email_decision":
+            return bool(SEND_REPLY.match(text) or SKIP_REPLY.match(text))
+        case "human_confirmation" | "anything_else":
+            return bool(YES_NO_REPLY.match(text))
+        case "claim_choice":
+            return bool(CLAIM_NUMBER_REPLY.match(text))
+    return False
+
+
 def _nullable_enum(values: list[str], description: str = "") -> dict[str, Any]:
     node: dict[str, Any] = (
         {"anyOf": [{"type": "string", "enum": values}, {"type": "null"}]} if values else {"type": "null"}
@@ -79,6 +107,7 @@ class LLMInterpreter:
     def __init__(self, client: LLMClient, repo: Repository) -> None:
         self.client = client
         self.repo = repo
+        self.rules = RuleInterpreter(repo)
         self._base_schema = portable_schema(Interpretation.model_json_schema())
 
     def schema_for(self, session: ClaimsSession, text: str) -> dict[str, Any]:
@@ -125,6 +154,8 @@ class LLMInterpreter:
         }
 
     async def interpret(self, session: ClaimsSession, text: str, ctx: TurnContext) -> Interpretation:
+        if rules_suffice(session, text):
+            return self._read_by_rules(session, text, ctx, "rules")
         deadline = ctx.deadline
         payload = self.context_for(session, text)
         schema = self.schema_for(session, text)
@@ -144,13 +175,23 @@ class LLMInterpreter:
                 raw = await self.client.complete_json(request, deadline, ctx.usage)
                 if session.phase != "VERIFY_ID":
                     raw.pop("identity", None)
-                return Interpretation.model_validate(raw)
+                reading = Interpretation.model_validate(raw)
             except (ValidationError, LLMOutputError) as exc:
                 error = str(exc).splitlines()[0]
                 continue
-            except LLMUnavailable as exc:
-                raise InterpretationError("interpret", exc) from exc
+            except LLMUnavailable:
+                ctx.emit("model_unavailable", stage="interpret")
+                return self._read_by_rules(session, text, ctx, "rules_fallback")
+            metrics.INTERPRETATIONS.labels(source="model").inc()
+            return reading
         raise InterpretationError("validate", ValueError(error))
+
+    def _read_by_rules(
+        self, session: ClaimsSession, text: str, ctx: TurnContext, source: str
+    ) -> Interpretation:
+        ctx.notes["interpreter_mode"] = source
+        metrics.INTERPRETATIONS.labels(source=source).inc()
+        return self.rules.read(session, text)
 
 
 # -- rules mode -----------------------------------------------------------------------------
