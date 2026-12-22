@@ -162,12 +162,46 @@ a consented summary, so that baseline's task success is now 45.0% (125/278) inst
 README had also said 288 honest and 112 adversarial scenarios; `evalsets/scenarios.jsonl` has 278 and
 122, which is what every table already counted. Both counts are corrected.
 
-The two run files are the replay corpus in `evalsets/replay/qwen25-7b/`. `claimbot replay --strict`
-replays all 800 through the current code with no differences and 0 new violations, in 1 min 45 s on
-one core. As a negative check, changing one reply template in memory ("on your account" to "on file")
-made 67 of the 400 template conversations diverge, each at the first turn that used the phrase.
+The two run files were the first replay corpus in `evalsets/replay/qwen25-7b/`. `claimbot replay
+--strict` replayed all 800 through the same code with no differences and 0 new violations, in 1 min
+45 s on one core. As a negative check, changing one reply template in memory ("on your account" to
+"on file") made 67 of the 400 template conversations diverge, each at the first turn that used the
+phrase.
 
-Found and not yet fixed: Qwen2.5-7B ends many model-phrased replies with a stray "send or skip" (614
-of 2,269 replies here, 661 of 2,193 in the reported run; none for the other three models), for
-example after a request for verification details. The grounding verifier checks facts and values, not
-added reply instructions, so it lets these through.
+Also found: Qwen2.5-7B ends many model-phrased replies with a stray "send or skip" (614 of 2,269
+replies here by a simple count, 661 of 2,193 in the reported run; none for the other three models),
+for example after a request for verification details. Fixed in the next entry, which also replaces
+the corpus.
+
+## 2026-12-22: model-phrased replies no longer add reply instructions; corpus re-recorded
+
+Replaying the first corpus with the verifier's inputs captured showed the problem was larger than
+the count above. Qwen2.5-7B added "send or skip" to 1,143 of 2,268 phrased replies, and the verifier
+accepted 1,103 of them. In 38 more it replaced a handoff question's "yes or no" with "send or skip"
+(those were rejected), and in 7 it also dropped the closing question, as in "The amount paid so far
+is $1,867.43. Send or skip yes or no". The phrasing prompt quoted both instructions ("keep those
+exact words"), and the 7B model copied them into replies that had none. For Qwen2.5-7B, the reported
+verifier acceptance therefore counts these rewrites as accepted.
+
+| Change | Why |
+|---|---|
+| The verifier rejects a rewrite that adds a "send or skip" or "yes or no" instruction the reference does not have, or turns a question without a reply instruction into a statement | the domain reads those words as whole-message answers; asking for them where nothing expects them leaves the caller answering a question nobody asked |
+| The prompt no longer quotes the instructions: the model copies the reference's reply instruction as its last sentence if there is one, and never adds one | the quoted words were what the model copied |
+
+Run over the 2,268 recorded rewrites, the new verifier rejects 1,144, which would have fallen back to
+the template. A first version also required every question to stay a question. A recording with it
+(job 12788218, commit 447a1a7, never pushed) had no added instructions but rejected 8 fair rewrites
+such as "I can connect you with a human representative. Please reply yes or no.", where the reply
+instruction already asks the question, so that check now applies only without a reply instruction.
+
+Final recording: Explorer job 12789032, commit 90fa1e8, same setup as the entry above.
+
+| Qwen2.5-7B-Instruct | Task success (honest) | Violations | Verifier accepted | Replies with an added instruction | p50 / p95 turn latency |
+|---|---|---|---|---|---|
+| template replies | 94.2% (261/277) [90.8, 96.4] | 0/399 | n/a | n/a | 1.62 s / 2.54 s |
+| model-phrased | 95.0% (264/278) [91.7, 97.0] | 0/400 | 99.9% (2,170/2,172) | 0 (was 1,143) | 2.26 s / 3.49 s |
+
+The two rejected rewrites dropped an authorized value. One template conversation never started (the
+simulator's opening message was empty). Task success is again inside the reported intervals. These
+two run files replace the corpus in `evalsets/replay/qwen25-7b/`. 799 of the 800 replay (the one
+that never started has no turns), all unchanged, with 0 new violations, in 1 min 38 s on one core.

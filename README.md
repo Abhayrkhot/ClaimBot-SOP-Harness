@@ -166,8 +166,8 @@ on the readings the model actually gave, with no GPU and no model. It reports th
 the reply, phase, emails, handoff or verification differ from the recording, any model call the
 recording does not have, and verdict changes under the current judge. Any violation the recording did
 not have fails the run, so CI replays the committed corpus in `evalsets/replay/` on every push. The
-corpus is 800 conversations (Qwen2.5-7B-Instruct, template and model-phrased replies, the 400
-scenarios each) and replays in under two minutes on one CPU core.
+corpus is 800 recorded conversations (Qwen2.5-7B-Instruct, template and model-phrased replies, the
+400 scenarios each; one never started) and replays in under two minutes on one CPU core.
 
 ```bash
 uv run claimbot replay evalsets/replay/*/*.jsonl.gz --world evalsets/world --md replay.md
