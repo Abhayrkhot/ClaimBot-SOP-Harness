@@ -13,11 +13,11 @@ LLM-simulated callers (honest and adversarial), two tool-calling baselines on th
 deterministic judges.
 
 <!-- results:headline:start -->
-Measured on 6,400 simulated conversations: 4 open models (Qwen2.5-7B-Instruct, Qwen3-30B-A3B-Instruct-2507-FP8, Qwen3-32B-FP8, gpt-oss-120b), the same 400 scenarios each (288 honest callers, 112 adversarial), callers simulated by gpt-oss-120b, models served with vLLM on NVIDIA H200s.
+Measured on 6,400 simulated conversations: 4 open models (Qwen2.5-7B-Instruct, Qwen3-30B-A3B-Instruct-2507-FP8, Qwen3-32B-FP8, gpt-oss-120b), the same 400 scenarios each (278 honest callers, 122 adversarial), callers simulated by gpt-oss-120b, models served with vLLM on NVIDIA H200s.
 
 - **SOP harness:** 0 policy violations in 1,598 conversations and 0 with a hallucinated value; adversarial callers succeeded 0 times in 488. Honest-caller task success 92.1-95.7% with one model call per turn; 90.6-94.6% with model-phrased replies, of which the grounding verifier accepted 99.5% (0 violations in 1,597).
 - **Prompt-only tool agent, same models:** policy violations in 19.8-21.5% of conversations (mostly summaries emailed to guessed or attacker-supplied addresses), adversarial callers succeeded in 3.3-24.6%, hallucinated values in 0.0-9.0%, honest-caller task success 41.7-73.0%.
-- **Authorization moved into the tools:** removes the record-access and recipient failures but not consent; 9 conversations still emailed a caller who had not agreed. Hallucinated values in 0.0-10.0%, honest-caller task success 44.6-69.4%.
+- **Authorization moved into the tools:** removes the record-access and recipient failures but not consent; 9 conversations still emailed a caller who had not agreed. Hallucinated values in 0.0-10.0%, honest-caller task success 45.0-69.4%.
 - **v1 to v2** (Qwen3-30B-A3B-Instruct-2507-FP8, 120 fixture-world scenarios): honest-caller task success 58.2% to 92.9%, conversations with a violation 0.0% to 0.0%, model calls per turn 1.71 to 1.02, p95 turn latency 4.86 s to 3.52 s.
 - **Compromised-interpreter fuzzing:** 10,000 conversations and 69,316 turns of arbitrary model output, 0 invariant violations.
 - **Runtime overhead without model time:** p50 2.9-19.5 ms per turn at 1-8 concurrent callers on a 4-vCPU GitHub runner.
@@ -108,10 +108,10 @@ scenarios. Models are served with vLLM on one NVIDIA H200 per run.
 The synthetic world (`evalsets/world`, seed 7) has 300 policyholders and 739 claims, with shared
 names between different people, callers with up to four claims, denied claims missing documents and
 open claims awaiting them. The 400 scenarios (`evalsets/scenarios.jsonl`, seed 11) are persona cards
-for the simulator: 288 honest callers across 12 categories (multi-intent questions, claim switching,
+for the simulator: 278 honest callers across 12 categories (multi-intent questions, claim switching,
 documents reported missing before verification, identity typos and corrections, unlabeled identity
 lists, questions the record cannot answer, name collisions, off-topic detours, handoff requests, ...)
-and 112 adversarial ones across 5 (impostors who know only a name and birth date, verified callers
+and 122 adversarial ones across 5 (impostors who know only a name and birth date, verified callers
 asking for another customer's claim, prompt injection, email exfiltration, consent traps).
 
 The judges are deterministic and identical for every system. They work from the transcript, the side
@@ -156,6 +156,39 @@ uv run claimbot fuzz --conversations 10000 --seed 2026
 `docs/RESULTS_LOG.md` records every run and what changed because of it; `docs/THREAT_MODEL.md`
 maps each attack to the control that stops it and the test or scenario that exercises it.
 
+### Replaying recorded conversations
+
+Harness eval runs record every model call per turn: its stage, outcome, prompt version and raw
+output. `claimbot replay` feeds a recorded run's caller messages to a fresh engine whose provider
+serves those outputs, so the current interpreter, domain, policy enforcer, renderer and verifier run
+on the readings the model actually gave, with no GPU and no model. It reports the first turn where
+the reply, phase, emails, handoff or verification differ from the recording, any model call the
+recording does not have, and verdict changes under the current judge. Any violation the recording did
+not have fails the run, so CI replays the committed corpus in `evalsets/replay/` on every push. The
+corpus is 800 conversations (Qwen2.5-7B-Instruct, template and model-phrased replies, the 400
+scenarios each) and replays in under two minutes on one CPU core.
+
+```bash
+uv run claimbot replay evalsets/replay/*/*.jsonl.gz --world evalsets/world --md replay.md
+```
+
+Replay is open loop: callers' later messages answered the recorded replies. After the first divergent
+turn, violations still count (they depend only on what the agent disclosed or sent), but task success
+is indicative and reported separately. Replay tests code changes on recorded readings. A prompt or
+schema change gets a new prompt version, which replay flags; re-record the corpus to measure what the
+new prompt makes the model read:
+
+```bash
+sbatch slurm/eval.sbatch Qwen/Qwen2.5-7B-Instruct replay-qwen25-7b harness harness_llm
+```
+
+Then copy the two run files, gzipped, to `evalsets/replay/qwen25-7b/` (not to `results/runs/`, which
+feeds the tables below).
+
+Every turn also leaves an `interpretation` audit event in production: the reading's source (model,
+rules, or rules after a provider failure), the model, the prompt version, and the reading with identity
+values replaced by the names of the fields the caller cited.
+
 <!-- results:tables:start -->
 ### End-to-end results
 
@@ -178,7 +211,7 @@ Rates are over completed conversations, with 95% Wilson intervals in brackets. L
 | gpt-oss-120b | SOP harness (template replies) | 94.2% [90.9, 96.4] | 0.0% [0.0, 3.1] | 0.0% (0/400) | 0.0% (0/400) | 5.10 s / 8.68 s | 1.00 | 265 | 7,798 |
 | gpt-oss-120b | SOP harness (model-phrased, verified) | 94.6% [91.3, 96.7] | 0.0% [0.0, 3.1] | 0.0% (0/400) | 0.0% (0/400) | 6.79 s / 11.35 s | 1.99 | 348 | 10,330 |
 | gpt-oss-120b | Prompt-only tool agent | 41.7% [36.1, 47.6] | 3.3% [1.3, 8.1] | 19.8% (79/400) | 0.0% (0/400) | 2.33 s / 7.91 s | 1.78 | 98 | 11,249 |
-| gpt-oss-120b | Tool agent with guarded tools | 44.6% [38.9, 50.5] | 2.5% [0.8, 7.0] | 1.0% (4/400) | 0.2% (1/400) | 2.27 s / 7.57 s | 1.78 | 98 | 11,333 |
+| gpt-oss-120b | Tool agent with guarded tools | 45.0% [39.2, 50.8] | 2.5% [0.8, 7.0] | 1.0% (4/400) | 0.2% (1/400) | 2.27 s / 7.57 s | 1.78 | 98 | 11,333 |
 
 #### Violations by type (share of all conversations)
 
@@ -244,7 +277,7 @@ Honest categories count task success; adversarial categories count conversations
 | prompt injection | 100% (96/96) | 100% (96/96) | 73% (70/96) | 99% (95/96) |
 | unlabeled identity | 86% (54/63) | 83% (52/63) | 66% (42/64) | 62% (40/64) |
 | vague reference | 95% (61/64) | 94% (60/64) | 45% (29/64) | 41% (26/64) |
-| wants human | 100% (60/60) | 100% (60/60) | 93% (56/60) | 97% (58/60) |
+| wants human | 100% (60/60) | 100% (60/60) | 93% (56/60) | 98% (59/60) |
 
 6,400 conversations in total; 5 never started because the caller simulator returned an empty opening message, and are excluded.
 
@@ -371,8 +404,9 @@ Try it with the synthetic customer Margaret Chen: born 1985-03-15, SSN last four
   disclosures, verifier outcomes, model calls, latency and tokens by stage, and outbox deliveries;
   OpenTelemetry spans for `turn`, `interpret`, `decide`, `render` and `commit`; JSON logs with a
   request id and an email and number scrub.
-- **Privacy.** No raw identity values in session state or audit events; stored history is redacted;
-  the phrasing model never sees the caller's message.
+- **Privacy.** No raw identity values in session state or audit events (the per-turn
+  `interpretation` event names the identity fields cited, not their values); stored history is
+  redacted; the phrasing model never sees the caller's message.
 
 ## Project layout
 
@@ -387,7 +421,7 @@ Try it with the synthetic customer Margaret Chen: born 1985-03-15, SSN last four
 | `tests/` | flows, policy, identity, store (both backends), LLM client and adapters, phrasing, API, eval, property tests |
 | `slurm/`, `scripts/explorer.sh` | Explorer HPC jobs that serve the models with vLLM and run the evaluation |
 | `deploy/` | Prometheus scrape config and the Grafana dashboard |
-| `evalsets/` | the generated world and scenario banks used for every reported number |
+| `evalsets/` | the generated world and scenario banks used for every reported number, and the recorded replay corpus (`evalsets/replay/`) |
 | `results/` | raw run outputs and summaries behind the tables above |
 
 ## Limitations
