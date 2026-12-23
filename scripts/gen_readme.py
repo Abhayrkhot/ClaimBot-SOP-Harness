@@ -223,7 +223,7 @@ def headline(s: dict[tuple[str, str], dict[str, Any]], v1: dict[tuple[str, str],
     total = sum(m["n"] for m in s.values())
     lines = [
         f"Measured on {total:,} simulated conversations: {len(models)} open models ({', '.join(models)}), the same "
-        "400 scenarios each (288 honest callers, 112 adversarial), callers simulated by gpt-oss-120b, models "
+        "400 scenarios each (278 honest callers, 122 adversarial), callers simulated by gpt-oss-120b, models "
         "served with vLLM on NVIDIA H200s.\n"
     ]
 

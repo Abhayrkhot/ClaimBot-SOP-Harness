@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..llm.base import LLMRequest, LLMUnavailable
+from ..llm.base import LLMRequest, LLMUnavailable, prompt_version
 from ..llm.client import LLMClient
 from ..obs import metrics
 from ..sop.engine import Rendered
@@ -27,13 +27,15 @@ Rules:
 as written in reference_reply.
 - Do not add any fact, number, date, name, document, outcome, promise, advice or contact detail that is not in \
 reference_reply. Never say a claim will be approved, paid or reconsidered.
-- Do not ask for anything reference_reply does not ask for. If it asks the caller to reply "send or skip" or \
-"yes or no", keep those exact words.
-- Keep the closing question, if any, at the end.
+- Keep every question reference_reply asks, with the closing question at the end. Do not ask for anything \
+reference_reply does not ask for.
+- If reference_reply tells the caller which words to reply with, copy that sentence exactly as your last \
+sentence. If it does not, do not tell the caller how to reply.
 - Plain text only: no markdown, no lists, no greeting line, no sign-off name.
 - Reply with the message text only."""
 
 SKIP_LLM = {"terminal", "recovery", "identity_locked"}
+PROMPT_VERSION = prompt_version(PHRASING_PROMPT)
 
 
 class LLMRenderer:
@@ -67,6 +69,7 @@ class LLMRenderer:
             system=PHRASING_PROMPT,
             user=json.dumps(payload, ensure_ascii=False),
             max_tokens=self.max_tokens,
+            prompt_version=PROMPT_VERSION,
         )
         try:
             response = await self.client.complete(request, ctx.deadline, ctx.usage)

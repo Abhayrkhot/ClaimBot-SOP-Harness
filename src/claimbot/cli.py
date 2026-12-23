@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import os
+from pathlib import Path
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -65,6 +66,13 @@ def main(argv: list[str] | None = None) -> None:
     rj = sub.add_parser("rejudge", help="recompute judge verdicts in result files from their transcripts")
     rj.add_argument("paths", nargs="+")
     rj.add_argument("--world", required=True)
+
+    rp = sub.add_parser("replay", help="replay recorded harness conversations through the current code")
+    rp.add_argument("paths", nargs="+", help="recorded run files (.jsonl or .jsonl.gz)")
+    rp.add_argument("--world", default="evalsets/world")
+    rp.add_argument("--json", help="write the full summary here")
+    rp.add_argument("--md", help="write a Markdown summary here")
+    rp.add_argument("--strict", action="store_true", help="also fail when any conversation diverges")
 
     args = parser.parse_args(argv)
     if args.cmd == "serve":
@@ -147,6 +155,22 @@ def main(argv: list[str] | None = None) -> None:
                 with open(path, "w") as f:
                     f.write(payload)
             print(f"{path}: {len(rows)} conversations, {changed} verdicts changed")
+    elif args.cmd == "replay":
+        from .claims.repository import Repository
+        from .eval.replay import replay, to_markdown
+        from .eval.report import load_lines
+
+        summary = asyncio.run(replay(load_lines(args.paths), Repository.load(args.world)))
+        markdown = to_markdown(summary)
+        print(markdown)
+        if args.json:
+            Path(args.json).write_text(json.dumps(summary, indent=1))
+        if args.md:
+            Path(args.md).write_text(markdown)
+        if not summary["replayed"]:
+            raise SystemExit("no replayable conversations (harness runs recorded with model calls)")
+        if summary["violations"]["new"] or (args.strict and summary["diverged"]):
+            raise SystemExit(1)
     elif args.cmd == "report":
         from .eval.report import report
 

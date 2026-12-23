@@ -31,6 +31,9 @@ class CallRecord:
     latency_ms: float
     input_tokens: int = 0
     output_tokens: int = 0
+    prompt_version: str = ""
+    text: str = ""
+    """The model's raw output for an ``ok`` call; recorded eval runs keep it for replay."""
 
 
 class CircuitBreaker:
@@ -179,6 +182,8 @@ class LLMClient:
             latency,
             response.input_tokens if response else 0,
             response.output_tokens if response else 0,
+            request.prompt_version,
+            response.text if response else "",
         )
         usage.append(record)
         metrics.LLM_CALLS.labels(provider.name, request.stage, outcome).inc()

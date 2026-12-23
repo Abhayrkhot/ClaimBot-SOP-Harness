@@ -38,6 +38,12 @@ jobs:
         run: uv run mypy
       - name: README results match results/
         run: uv run python scripts/gen_readme.py --check
+      - name: Replay recorded conversations (fails on any new violation)
+        run: |
+          rc=0
+          uv run claimbot replay evalsets/replay/*/*.jsonl.gz --world evalsets/world --md replay.md || rc=$?
+          if [ -f replay.md ]; then cat replay.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit $rc
       - name: Tests (SQLite and PostgreSQL), coverage gate
         run: uv run pytest --cov --cov-report=term --cov-fail-under=90
       - name: Adversarial property tests (extended)

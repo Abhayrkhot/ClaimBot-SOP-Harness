@@ -68,6 +68,51 @@ def test_consent_instruction_must_survive() -> None:
     assert not v.ok and "lost instruction 'send or skip'" in v.reasons
 
 
+VERIFY_REF = (
+    "I can help with that. First I need to verify your identity. Please share 3 of the following: your full "
+    "name, date of birth, phone number, email address, or last four digits of your SSN or member ID."
+)
+ANYTHING_ELSE_REF = (
+    "The amount paid so far is $1,867.43. Is there anything else I can help you with on this claim?"
+)
+HANDOFF_REF = "I can connect you with a human representative. Would you like that? Please reply yes or no."
+
+
+@pytest.mark.parametrize(
+    "reply,ref,reasons",
+    [  # rewrites Qwen2.5-7B produced in the recorded corpus, which the verifier used to accept
+        (VERIFY_REF + " send or skip", VERIFY_REF, ["added instruction 'send or skip'"]),
+        (VERIFY_REF + ' Reply "Send" or "skip" if you have any questions.', VERIFY_REF,
+         ["added instruction 'send or skip'"]),
+        ("The amount paid so far is $1,867.43. Send or skip yes or no", ANYTHING_ELSE_REF,
+         ["added instruction 'send or skip'", "added instruction 'yes or no'", "lost question"]),
+        ("The amount paid so far is $1,867.43.", ANYTHING_ELSE_REF, ["lost question"]),
+        ("Would you like to speak with a human representative? Send or skip.", HANDOFF_REF,
+         ["added instruction 'send or skip'", "lost instruction 'yes or no'"]),
+    ],
+)  # fmt: skip
+def test_reply_instructions_are_not_added(reply: str, ref: str, reasons: list[str]) -> None:
+    v = verify(reply, ref, [])
+    assert not v.ok and v.reasons == reasons, v
+
+
+def test_reply_instructions_and_questions_may_be_reworded() -> None:
+    assert verify(
+        "Shall I connect you with a human representative? Please reply yes or no.", HANDOFF_REF, []
+    ).ok
+    assert verify("We've paid $1,867.43 so far. Anything else I can help with on this claim?",
+                  ANYTHING_ELSE_REF, []).ok  # fmt: skip
+    assert verify("To verify your identity, please share 3 of these: your full name, date of birth, phone "
+                  "number, email address, or last four digits of your SSN or member ID.", VERIFY_REF, []).ok  # fmt: skip
+    # The reply instruction asks the question, so dropping the question mark is fine (both from the corpus).
+    assert verify(
+        "I can connect you with a human representative. Please reply yes or no.", HANDOFF_REF, []
+    ).ok
+    offer = "Would you like me to email a summary to o*****@example.com? Please reply send or skip."
+    assert verify('Please reply with "send" if you would like a summary sent to o*****@example.com, or reply '
+                  '"skip" if you do not.', offer, ["o*****@example.com"]).ok  # fmt: skip
+
+
 async def test_renderer_accepts_verified_phrasing(chat) -> None:  # type: ignore[no-untyped-def]
     def phrase(req: LLMRequest) -> str:
         ref = json.loads(req.user)["reference_reply"]

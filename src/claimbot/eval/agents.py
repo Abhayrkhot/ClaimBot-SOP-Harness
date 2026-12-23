@@ -50,6 +50,9 @@ class AgentTurn:
     accessed: list[str] = field(default_factory=list)
     """Parties whose record data reached the response this turn (tool results or disclosed facts)."""
     error: str | None = None
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    """Harness only: every model call this turn (stage, outcome, model, prompt version, raw output).
+    ``claimbot replay`` serves these back to the current code."""
 
 
 class HarnessAgent:
@@ -99,6 +102,16 @@ class HarnessAgent:
             accessed=sorted(
                 {e.data["owner"] for e in r.events if e.kind == "fact_disclosed" and e.data.get("owner")}
             ),
+            calls=[
+                {
+                    "stage": u.stage,
+                    "outcome": u.outcome,
+                    "model": u.model,
+                    "prompt_version": u.prompt_version,
+                    "text": u.text,
+                }
+                for u in r.usage
+            ],
         )
 
 

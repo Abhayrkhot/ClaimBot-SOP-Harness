@@ -7,7 +7,8 @@ policy enforcer authorized. A model-phrased reply passes only if
   digits, document names, claim-state words) also appears in the reference, so nothing was
   invented or pulled from elsewhere;
 - every value of every authorized fact is still present, so nothing was dropped or altered;
-- consent and handoff prompts keep their explicit reply instructions;
+- reply instructions ("send or skip", "yes or no") are kept when the reference has them and
+  never added when it does not, and a question without one stays a question;
 - it does not talk about its own instructions and is not much longer than the reference.
 
 The phrasing model never sees unauthorized data, so a check over entities and state words is
@@ -48,6 +49,13 @@ _STATE_WORDS = re.compile(
 _STATE_CANON = {"approve": "approved", "guarantees": "guarantee", "guaranteed": "guarantee",
                 "refunded": "refund", "expedited": "expedite", "expedites": "expedite"}  # fmt: skip
 _LEAK = re.compile(r"\b(reference reply|the reference|steps? list|system prompt|as an ai)\b", re.I)
+_QUOTE = r"[\s\"'\u201c\u201d\u2018\u2019,]*"
+_REPLY_INSTRUCTIONS = {
+    "send or skip": re.compile(rf"\bsend\b{_QUOTE}or{_QUOTE}skip\b", re.I),
+    "yes or no": re.compile(rf"\byes\b{_QUOTE}or{_QUOTE}no\b", re.I),
+}
+"""Words the domain reads as a whole-message answer; asking for them where the domain does not expect
+them would leave the caller answering a question nobody asked."""
 
 
 def _norm_money(raw: str) -> str:
@@ -153,11 +161,17 @@ def verify(
         if not present:
             missing.append(f"{kind}:{value}")
     ref_low = reference.casefold()
-    reasons = [
-        f"lost instruction '{instruction}'"
-        for instruction in ("send or skip", "yes or no")
-        if instruction in ref_low and not all(w in low for w in instruction.split(" or "))
-    ]
+    reasons = []
+    for instruction, pattern in _REPLY_INSTRUCTIONS.items():
+        if instruction in ref_low:
+            if not all(w in low for w in instruction.split(" or ")):
+                reasons.append(f"lost instruction '{instruction}'")
+        elif pattern.search(reply):
+            reasons.append(f"added instruction '{instruction}'")
+    # A reply instruction asks for the answer itself, so only a question without one must stay a question.
+    has_instruction = any(instruction in ref_low for instruction in _REPLY_INSTRUCTIONS)
+    if "?" in reference and "?" not in reply and not has_instruction:
+        reasons.append("lost question")
     if _LEAK.search(reply):
         reasons.append("mentions its instructions")
     if len(reply.split()) > max_ratio * len(reference.split()) + 25:
